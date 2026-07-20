@@ -145,6 +145,8 @@ AWS SDK を import しない。これにより AC-12(AWS 認証情報なしで�
 
 **`make_bedrock_invoker`**
 
+前提条件: 返されたクロージャに渡す `media_type` は検証済み(`SUPPORTED_MEDIA_TYPES` のいずれか)であること。呼び出し側は必ずバリデーション層を通過した `ImageInput` の値を渡す。
+
 `boto3.client("bedrock-runtime", region_name=config.region)` を生成し、以下を呼ぶクロージャを返す。
 
 ```python
@@ -161,7 +163,7 @@ client.converse(
 ```
 
 - `fmt` は `media_type` から導出(`image/png` → `"png"`、`image/jpeg` → `"jpeg"`)
-- レスポンスの `output.message.content[0].text` を返す
+- レスポンスの `output.message.content[0].text` を返す。この経路が構造不一致(キー欠落・空リスト・テキストブロック非先頭)で取り出せない場合も `BedrockInvocationError` とする(spec §4)
 - `botocore.exceptions.ClientError` および `BotoCoreError` を捕捉して `BedrockInvocationError` に変換する。**アプリケーション層では再試行しない**(spec 4.1)
 
 **`SUMMARY_PROMPT`**
