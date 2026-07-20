@@ -86,7 +86,7 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 | `ImageTooLargeError` | `IMAGE_TOO_LARGE` | デコード後のサイズが 5,242,880 bytes を超える |
 | `InvalidBase64Error` | `INVALID_BASE64` | HTTP: `image_base64` が Base64 としてデコードできない |
 | `InvalidModelOutputError` | `INVALID_MODEL_OUTPUT` | モデル出力が JSON として解釈できない、または 3 フィールドのいずれかが欠落 |
-| `BedrockInvocationError` | `BEDROCK_ERROR` | boto3 が例外を送出した(既定の再試行を使い果たした後) |
+| `BedrockInvocationError` | `BEDROCK_ERROR` | boto3 が例外を送出した(既定の再試行を使い果たした後)、またはレスポンスから先頭のテキストブロックを取り出せない |
 
 補足:
 
@@ -187,10 +187,12 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 
 ## 6. 設定値
 
-| 設定 | 既定値 | 備考 |
-|---|---|---|
-| リージョン | `ap-northeast-1` | NFR-1 |
-| モデル ID | `jp.amazon.nova-2-lite-v1:0`(Amazon Nova 2 Lite、国内クロスリージョン推論プロファイル) | NFR-2。外部から差し替え可能にする |
+| 設定 | 既定値 | 上書き用環境変数 | 備考 |
+|---|---|---|---|
+| リージョン | `ap-northeast-1` | `AGENT_REGION` | NFR-1 |
+| モデル ID | `jp.amazon.nova-2-lite-v1:0`(Amazon Nova 2 Lite、国内クロスリージョン推論プロファイル) | `AGENT_MODEL_ID` | NFR-2 |
+
+環境変数が未設定または空文字の場合は既定値を用いる。
 
 ## 7. 受け入れ基準
 
