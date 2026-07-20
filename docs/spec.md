@@ -81,12 +81,17 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 
 | 例外 | code | 発生条件 |
 |---|---|---|
-| `ImageNotFoundError` | `IMAGE_NOT_FOUND` | CLI: 指定パスにファイルが存在しない |
+| `ImageNotFoundError` | `IMAGE_NOT_FOUND` | CLI: 指定パスが存在しない、または通常ファイルでない(ディレクトリ等) |
 | `UnsupportedImageFormatError` | `UNSUPPORTED_FORMAT` | 拡張子 / media_type が対象外 |
 | `ImageTooLargeError` | `IMAGE_TOO_LARGE` | デコード後のサイズが 5,242,880 bytes を超える |
 | `InvalidBase64Error` | `INVALID_BASE64` | HTTP: `image_base64` が Base64 としてデコードできない |
 | `InvalidModelOutputError` | `INVALID_MODEL_OUTPUT` | モデル出力が JSON として解釈できない、または 3 フィールドのいずれかが欠落 |
 | `BedrockInvocationError` | `BEDROCK_ERROR` | boto3 が例外を送出した(既定の再試行を使い果たした後) |
+
+補足:
+
+- HTTP payload のキー欠落は検査順(形式 → Base64 → サイズ)の帰結として扱う: `media_type` 欠落は `UNSUPPORTED_FORMAT`、`image_base64` 欠落は `INVALID_BASE64` とする。専用のエラーコードは設けない
+- エラー `message` の文言は `IMAGE_TOO_LARGE`(§3.4 の形式)のみ規定する。他のエラーの判別は `code` で行い、テストは `message` の文言に依存してはならない(`INVALID_MODEL_OUTPUT` の生出力包含は §4.2 のとおり必須)
 
 ### 4.1 リトライ方針
 
@@ -139,6 +144,11 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 - Given: 存在しないパス
 - When: CLI を実行する
 - Then: `IMAGE_NOT_FOUND` のエラー JSON が標準エラー出力に出て、終了コードは 1
+
+**E-1b パスが通常ファイルでない**
+- Given: `.png` 等の対応拡張子を持つ**ディレクトリ**のパス
+- When: 検証する
+- Then: `IMAGE_NOT_FOUND` のエラーになる(未捕捉の OS 例外を漏らさない)
 
 **E-2 非対応の拡張子**
 - Given: `sample.gif`
