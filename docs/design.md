@@ -35,7 +35,7 @@ src/image_summary_agent/
 
 | モジュール | 責務 |
 |---|---|
-| `config.py` | リージョンとモデル ID を保持。既定値は `ap-northeast-1` と APAC 推論プロファイル |
+| `config.py` | リージョンとモデル ID を保持。既定値は `ap-northeast-1` と `jp.*` 推論プロファイル |
 | `errors.py` | `ImageSummaryError` を基底とする例外階層。各例外が `code` を持つ |
 | `validation.py` | spec 3.1 / 3.2 / 3.5 の検査。違反時に型付き例外を raise |
 | `bedrock.py` | boto3 `bedrock-runtime` の `converse` を呼び、モデルの生テキストを返す |
@@ -205,13 +205,13 @@ if __name__ == "__main__":
 | 項目 | 内容 |
 |---|---|
 | リージョン | `ap-northeast-1`(環境変数 `AGENT_REGION` で上書き可) |
-| モデル | APAC クロスリージョン推論プロファイル `apac.anthropic.claude-sonnet-4-5-*`(環境変数 `AGENT_MODEL_ID` で上書き可) |
+| モデル | 国内クロスリージョン推論プロファイル `jp.anthropic.claude-sonnet-4-5-20250929-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
 | API | Bedrock Runtime `converse` |
 | デプロイ | `agentcore` CLI(`agentcore configure` → `agentcore launch`) |
 
 ### IAM
 
-- 呼び出し用ロール: `bedrock:InvokeModel` を推論プロファイル ARN と、APAC 各リージョンの基盤モデル ARN の双方に付与する(クロスリージョン推論では両方が必要)
+- 呼び出し用ロール: `bedrock:InvokeModel` を推論プロファイル ARN と、`jp.*` プロファイルの推論先リージョン(ap-northeast-1 / ap-northeast-3)の基盤モデル ARN の双方に付与する(クロスリージョン推論では両方が必要)
 - AgentCore 実行ロール: ECR イメージ pull、CloudWatch Logs への書き込み
 
 ## 5. 依存ライブラリとバージョン方針
