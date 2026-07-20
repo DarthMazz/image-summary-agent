@@ -205,7 +205,7 @@ if __name__ == "__main__":
 | 項目 | 内容 |
 |---|---|
 | リージョン | `ap-northeast-1`(環境変数 `AGENT_REGION` で上書き可) |
-| モデル | 国内クロスリージョン推論プロファイル `jp.anthropic.claude-sonnet-4-5-20250929-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
+| モデル | Amazon Nova 2 Lite の国内クロスリージョン推論プロファイル `jp.amazon.nova-2-lite-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
 | API | Bedrock Runtime `converse` |
 | デプロイ | `agentcore` CLI(`agentcore configure` → `agentcore launch`) |
 
@@ -230,7 +230,7 @@ if __name__ == "__main__":
 
 | 判断 | 採用 | 理由 | 却下した代替案 |
 |---|---|---|---|
-| Bedrock 呼び出し | Converse API | 画像コンテンツブロックが統一形式で、モデルを差し替えてもリクエスト body の構造を書き換えずに済む(NFR-2 のモデル差し替え可能性に直結) | `InvokeModel` — Anthropic 固有の body 構造に密結合する |
+| Bedrock 呼び出し | Converse API | 画像コンテンツブロックが統一形式で、モデルを差し替えてもリクエスト body の構造を書き換えずに済む(NFR-2 のモデル差し替え可能性に直結) | `InvokeModel` — モデルベンダー固有の body 構造に密結合する |
 | 構造化出力 | プロンプトで JSON を指示し自前でパース | spec の FR-7 が、フェンス剥がし・`INVALID_MODEL_OUTPUT`・生出力保持という振る舞いを前提としている | Converse の toolUse 強制 — スキーマは保証されるが spec の振る舞い規定と矛盾する。採用するなら先に spec を改訂する必要がある |
 | データモデル | `dataclass` | 検証は `parsing.py` で自前に行うため、pydantic の検証機能を使う場面がない | pydantic — 依存を増やす価値が薄い |
 | CLI | `argparse` | 引数が 1 つだけで、標準ライブラリで十分 | click / typer — 追加依存が過剰 |

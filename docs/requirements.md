@@ -30,8 +30,8 @@ AWS Bedrock AgentCore の機能検証を目的とした、画像要約エージ�
 ## 非機能要件
 
 - **NFR-1** リージョンは `ap-northeast-1` を使用する
-- **NFR-2** 推論モデルは日本国内クロスリージョン推論プロファイル(`jp.anthropic.claude-sonnet-4-5-20250929-v1:0`)を利用する。モデル ID は設定値として差し替え可能にする
-  - 当初は APAC プロファイル(`apac.anthropic.claude-sonnet-4-5-*`)を想定していたが、`ap-northeast-1` から利用可能な Claude Sonnet 4.5 のプロファイルは `jp.*` と `global.*` の2つであることを確認済み(2026-07-20)。推論を国内(ap-northeast-1 / ap-northeast-3)に留められる `jp.*` を採用する
+- **NFR-2** 推論モデルは Amazon Nova 2 Lite の日本国内クロスリージョン推論プロファイル(`jp.amazon.nova-2-lite-v1:0`)を利用する。モデル ID は設定値として差し替え可能にする
+  - `ap-northeast-1` から `jp.amazon.nova-2-lite-v1:0` が ACTIVE であることを実アカウントで確認済み(2026-07-20)。`global.*` も存在するが、推論を国内(ap-northeast-1 / ap-northeast-3)に留められる `jp.*` を採用する
 - **NFR-3** 実行環境は Python 3.12+、テストフレームワークは pytest
 - **NFR-4** レイテンシ・スループット・コストの数値目標は設けない(検証用途のため)
 - **NFR-5** 要約ロジックは Bedrock 呼び出しをモック可能な形に分離し、AWS 認証情報なしでテストできること
