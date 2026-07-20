@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int: ...
 ### 3.4 各関数の振る舞い
 
 **`load_image_from_path`**
-1. パスが存在しなければ `ImageNotFoundError`
+1. パスが通常ファイルでなければ(`Path.is_file()` が偽: 不存在・ディレクトリ等)`ImageNotFoundError`
 2. 拡張子(小文字化して判定)が `EXTENSION_TO_MEDIA_TYPE` になければ `UnsupportedImageFormatError` — 大文字拡張子も受け付ける(AC-13)
 3. ファイルを読み、サイズが `MAX_IMAGE_BYTES` を**超える**場合のみ `ImageTooLargeError`(ちょうどは許可)
 4. `ImageInput` を返す
