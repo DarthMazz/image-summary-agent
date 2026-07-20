@@ -1,0 +1,24 @@
+[project]
+name = "image-summary-agent"
+version = "0.1.0"
+description = "画像要約エージェント (AWS Bedrock AgentCore)"
+requires-python = ">=3.12"
+dependencies = [
+    "bedrock-agentcore~=1.18",
+    "boto3~=1.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest~=8.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
