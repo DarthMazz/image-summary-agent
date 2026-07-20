@@ -1,0 +1,238 @@
+# 技術設計 — 画像要約エージェント
+
+入力: `docs/spec.md`
+
+この文書と `docs/spec.md` が implementer サブエージェントの唯一の入力となる。
+
+## 1. アーキテクチャ概要
+
+```mermaid
+flowchart LR
+  CLI[cli.py] --> V[validation.py]
+  HTTP["app.py<br/>@app.entrypoint"] --> V
+  V --> S["summarizer.py<br/>要約コア"]
+  S -->|ModelInvoker 注入| B["bedrock.py<br/>Converse API"]
+  S --> P["parsing.py<br/>フェンス剥がし + JSON 解釈"]
+  B --> BR[("Bedrock Runtime<br/>ap-northeast-1")]
+```
+
+CLI と HTTP は境界層としてのみ振る舞い、検証・要約・解釈のロジックはすべて共有する(FR-3)。境界層の責務は「入力の受け取り」と「例外 → エラー JSON / 終了コードへの変換」のみ。
+
+## 2. モジュール構成
+
+```
+src/image_summary_agent/
+  __init__.py
+  config.py       Config(region, model_id)。環境変数で上書き可能
+  errors.py       例外階層、エラーコード、to_error_dict()
+  validation.py   存在 / 拡張子 / media_type / サイズの検査 → ImageInput
+  bedrock.py      Bedrock Runtime converse API 呼び出し。ModelInvoker を生成
+  parsing.py      コードフェンス剥がし + JSON 解釈 + 3 フィールド検証
+  summarizer.py   要約コア。ModelInvoker を注入して SummaryResult を返す
+  cli.py          argparse による CLI。stdout / stderr と終了コード
+  app.py          BedrockAgentCoreApp のエントリポイント
+```
+
+| モジュール | 責務 |
+|---|---|
+| `config.py` | リージョンとモデル ID を保持。既定値は `ap-northeast-1` と `jp.*` 推論プロファイル |
+| `errors.py` | `ImageSummaryError` を基底とする例外階層。各例外が `code` を持つ |
+| `validation.py` | spec 3.1 / 3.2 / 3.5 の検査。違反時に型付き例外を raise |
+| `bedrock.py` | boto3 `bedrock-runtime` の `converse` を呼び、モデルの生テキストを返す |
+| `parsing.py` | spec 4.2 のモデル出力解釈手順を実装 |
+| `summarizer.py` | 検証済み画像とモデル呼び出し関数を受け取り結果を組み立てる。AWS に一切依存しない |
+| `cli.py` | FR-1。引数解析、結果の標準出力、例外の標準エラー出力と終了コード 1 |
+| `app.py` | FR-2。`@app.entrypoint` で payload を受け取り、例外をエラー JSON に変換 |
+
+## 3. 主要インターフェース
+
+### 3.1 型エイリアスとデータモデル
+
+```python
+ModelInvoker = Callable[[bytes, str], str]
+"""(画像バイト列, media_type) -> モデルの生テキスト"""
+
+@dataclass(frozen=True)
+class ImageInput:
+    data: bytes
+    media_type: str  # "image/png" | "image/jpeg"
+
+@dataclass(frozen=True)
+class SummaryResult:
+    summary: str
+    text: str
+    tags: list[str]
+
+    def to_dict(self) -> dict[str, object]: ...
+
+@dataclass(frozen=True)
+class Config:
+    region: str
+    model_id: str
+
+    @classmethod
+    def from_env(cls) -> "Config": ...
+```
+
+### 3.2 例外
+
+```python
+class ImageSummaryError(Exception):
+    code: ClassVar[str]
+    def to_error_dict(self) -> dict[str, object]:
+        """{"error": {"code": ..., "message": ...}} を返す"""
+
+class ImageNotFoundError(ImageSummaryError):        code = "IMAGE_NOT_FOUND"
+class UnsupportedImageFormatError(ImageSummaryError): code = "UNSUPPORTED_FORMAT"
+class ImageTooLargeError(ImageSummaryError):        code = "IMAGE_TOO_LARGE"
+class InvalidBase64Error(ImageSummaryError):        code = "INVALID_BASE64"
+class InvalidModelOutputError(ImageSummaryError):   code = "INVALID_MODEL_OUTPUT"
+class BedrockInvocationError(ImageSummaryError):    code = "BEDROCK_ERROR"
+```
+
+### 3.3 関数
+
+```python
+# validation.py
+MAX_IMAGE_BYTES: int = 5 * 1024 * 1024  # 5_242_880
+EXTENSION_TO_MEDIA_TYPE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+SUPPORTED_MEDIA_TYPES = frozenset({"image/png", "image/jpeg"})
+
+def load_image_from_path(path: Path) -> ImageInput: ...
+def load_image_from_payload(payload: dict) -> ImageInput: ...
+
+# parsing.py
+def parse_model_output(raw: str) -> SummaryResult: ...
+
+# summarizer.py
+def summarize(image: ImageInput, invoke: ModelInvoker) -> SummaryResult: ...
+
+# bedrock.py
+def make_bedrock_invoker(config: Config) -> ModelInvoker: ...
+
+# cli.py
+def main(argv: list[str] | None = None) -> int: ...
+```
+
+### 3.4 各関数の振る舞い
+
+**`load_image_from_path`**
+1. パスが存在しなければ `ImageNotFoundError`
+2. 拡張子(小文字化して判定)が `EXTENSION_TO_MEDIA_TYPE` になければ `UnsupportedImageFormatError` — 大文字拡張子も受け付ける(AC-13)
+3. ファイルを読み、サイズが `MAX_IMAGE_BYTES` を**超える**場合のみ `ImageTooLargeError`(ちょうどは許可)
+4. `ImageInput` を返す
+
+**`load_image_from_payload`**
+1. `media_type` が `SUPPORTED_MEDIA_TYPES` になければ `UnsupportedImageFormatError`
+2. `image_base64` を `base64.b64decode(..., validate=True)` でデコード。失敗時は `InvalidBase64Error`
+3. デコード**後**のバイト長でサイズ検査(spec 3.5)
+4. `ImageInput` を返す
+
+検査順は「形式 → Base64 → サイズ」とする。形式不正の場合に無駄なデコードを行わないため。
+
+**`parse_model_output`**
+1. 前後の空白を除去する
+2. ` ```json ... ``` ` または ` ``` ... ``` ` で囲まれていればフェンスを剥がす
+3. `json.loads` する。失敗時は `InvalidModelOutputError`
+4. `summary` / `text` / `tags` のいずれかが欠落していれば `InvalidModelOutputError`
+5. 例外の `message` には生出力の**先頭 500 文字**を含める(spec 4.2)
+
+**`summarize`**
+1. `invoke(image.data, image.media_type)` を呼ぶ
+2. 戻り値を `parse_model_output` に渡して `SummaryResult` を返す
+
+AWS SDK を import しない。これにより AC-12(AWS 認証情報なしでのテスト)を満たす。
+
+**`make_bedrock_invoker`**
+
+`boto3.client("bedrock-runtime", region_name=config.region)` を生成し、以下を呼ぶクロージャを返す。
+
+```python
+client.converse(
+    modelId=config.model_id,
+    messages=[{
+        "role": "user",
+        "content": [
+            {"image": {"format": fmt, "source": {"bytes": data}}},
+            {"text": SUMMARY_PROMPT},
+        ],
+    }],
+)
+```
+
+- `fmt` は `media_type` から導出(`image/png` → `"png"`、`image/jpeg` → `"jpeg"`)
+- レスポンスの `output.message.content[0].text` を返す
+- `botocore.exceptions.ClientError` および `BotoCoreError` を捕捉して `BedrockInvocationError` に変換する。**アプリケーション層では再試行しない**(spec 4.1)
+
+**`SUMMARY_PROMPT`**
+
+以下を必ず指示する。
+
+- JSON オブジェクトのみを出力し、前後に説明文を付けないこと
+- `summary` は日本語で 2〜4 文
+- `text` は画像内から読み取れた文字列。読み取れる文字がなければ空文字
+- `tags` は日本語の短いキーワードを 3〜7 個
+
+**`cli.py::main`**
+1. `argparse` で画像パスを 1 つ受け取る
+2. `load_image_from_path` → `summarize`(invoker は `make_bedrock_invoker(Config.from_env())`)
+3. 成功時: `json.dumps(result.to_dict(), ensure_ascii=False, indent=2)` を stdout に出力し `0` を返す
+4. `ImageSummaryError` 捕捉時: `to_error_dict()` を同形式で stderr に出力し `1` を返す
+
+`main` は `sys.exit` を呼ばず終了コードを戻り値で返す。テストから直接呼べるようにするため。`__main__` ガードで `sys.exit(main())` する。
+
+**`app.py`**
+
+```python
+app = BedrockAgentCoreApp()
+
+@app.entrypoint
+def invoke(payload: dict) -> dict:
+    try:
+        image = load_image_from_payload(payload)
+        return summarize(image, make_bedrock_invoker(Config.from_env())).to_dict()
+    except ImageSummaryError as e:
+        return e.to_error_dict()
+
+if __name__ == "__main__":
+    app.run()
+```
+
+`BedrockAgentCoreApp` は `POST /invocations` を提供する Starlette アプリ。エントリポイントには payload の dict がそのまま渡る。
+
+## 4. AWS リソース構成
+
+| 項目 | 内容 |
+|---|---|
+| リージョン | `ap-northeast-1`(環境変数 `AGENT_REGION` で上書き可) |
+| モデル | Amazon Nova 2 Lite の国内クロスリージョン推論プロファイル `jp.amazon.nova-2-lite-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
+| API | Bedrock Runtime `converse` |
+| デプロイ | `agentcore` CLI(`agentcore configure` → `agentcore launch`) |
+
+### IAM
+
+- 呼び出し用ロール: `bedrock:InvokeModel` を推論プロファイル ARN と、`jp.*` プロファイルの推論先リージョン(ap-northeast-1 / ap-northeast-3)の基盤モデル ARN の双方に付与する(クロスリージョン推論では両方が必要)
+- AgentCore 実行ロール: ECR イメージ pull、CloudWatch Logs への書き込み
+
+## 5. 依存ライブラリとバージョン方針
+
+| ライブラリ | バージョン | 用途 |
+|---|---|---|
+| `bedrock-agentcore` | `~=1.18` | AgentCore Runtime のエントリポイント |
+| `boto3` | `~=1.35` | Bedrock Runtime 呼び出し |
+| `pytest` | `~=8.0`(dev) | テスト |
+
+- Python 3.12+(NFR-3)
+- CLI とデータモデルは標準ライブラリのみで実装する(`argparse` / `dataclasses` / `json` / `base64`)
+- マイナーバージョンまで固定する `~=` を用い、パッチ更新は許容する
+
+## 6. 設計判断の記録
+
+| 判断 | 採用 | 理由 | 却下した代替案 |
+|---|---|---|---|
+| Bedrock 呼び出し | Converse API | 画像コンテンツブロックが統一形式で、モデルを差し替えてもリクエスト body の構造を書き換えずに済む(NFR-2 のモデル差し替え可能性に直結) | `InvokeModel` — モデルベンダー固有の body 構造に密結合する |
+| 構造化出力 | プロンプトで JSON を指示し自前でパース | spec の FR-7 が、フェンス剥がし・`INVALID_MODEL_OUTPUT`・生出力保持という振る舞いを前提としている | Converse の toolUse 強制 — スキーマは保証されるが spec の振る舞い規定と矛盾する。採用するなら先に spec を改訂する必要がある |
+| データモデル | `dataclass` | 検証は `parsing.py` で自前に行うため、pydantic の検証機能を使う場面がない | pydantic — 依存を増やす価値が薄い |
+| CLI | `argparse` | 引数が 1 つだけで、標準ライブラリで十分 | click / typer — 追加依存が過剰 |
+| 依存注入の形 | 関数注入(`ModelInvoker`) | spec がシグネチャを `(bytes, str) -> str` の関数として規定済み | Protocol クラス — spec の規定と形が合わない |
+| `main` の戻り値 | 終了コードを return | テストから `sys.exit` を捕捉せず直接検証できる | `main` 内で `sys.exit` — テストが書きにくい |
