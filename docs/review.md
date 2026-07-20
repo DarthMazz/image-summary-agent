@@ -1,52 +1,60 @@
-# レビュー対象: T-4 要約コアロジック / 1回目
+# レビュー対象: T-5 CLI エントリポイント / 1回目
 
-対象成果物: `src/image_summary_agent/parsing.py`(`parse_model_output` / `SummaryResult`)、`src/image_summary_agent/summarizer.py`(`summarize`)、`tests/test_parsing.py`(13 件)、`tests/test_summarizer.py`(6 件)
+対象成果物: `src/image_summary_agent/cli.py`(`main(argv) -> int`)、`tests/test_cli.py`(12 件)
 
-errors / validation / config / bedrock と既存テスト 38 件は T-2 / T-3 でレビュー済み。git status で HEAD(456070d)から無変更であることを確認した。cli / app は次タスクのスコープであり、先行実装がないことも確認済み(`src/image_summary_agent/` に cli.py / app.py は存在しない)。
+errors / validation / config / bedrock / parsing / summarizer と既存テスト 57 件は T-2〜T-4 でレビュー済み。`git status` で HEAD(846b5a4)からの差分が `docs/spec.md`(§3.1 への 1 行追記、備考 2 参照)と未追跡の `cli.py` / `test_cli.py` のみであり、既存モジュール・既存テストが無変更であることを確認した。app.py(T-6)は未実装であることも確認済み。
 
 ## 判定: 合格
 
-must 指摘は 0 件(should 1 件、備考 3 件)。spec §2 / §3.3 / §4 / §4.1 / §4.2、S-3 / S-5、E-6 / E-7 / E-8、AC-1 / 2 / 7 / 8 / 9 / 11 / 12、design §3.1 / §3.3 / §3.4 との照合、およびレビュアー自身によるテスト実行(57 件全通過、AWS 認証情報なし環境での再実行を含む)・境界値のワンライナー検証をすべて通過した。
+must 指摘は 0 件(should 0 件、備考 3 件)。spec §3.1 / §3.3 / §3.4、S-1、E-1 / E-1b / E-2 / E-4、E-6(CLI 側)、AC-4 / AC-5 / AC-12、design §3.3 / §3.4 / §6 との照合、およびレビュアー自身によるテスト実行(69 件全通過、`env -i` での再実行を含む)と CLI の手動実行検証をすべて通過した。
 
-## AC / spec カバレッジ表(T-4 スコープ内)
+## AC / spec カバレッジ表(T-5 スコープ内)
 
 | 項目 | 内容 | 実装 | テスト | 備考 |
 |---|---|---|---|---|
-| spec §2 | 要約コアは `(bytes, str) -> str` のモデル呼び出し関数を注入され、`(画像バイト列, media_type)` で呼ぶ | ○ | ○ | `summarizer.py:35`。テストが実引数 `(IMAGE.data, IMAGE.media_type)` と呼び出し回数を検証 |
-| §4.2-1 / S-5 / AC-8 | コードフェンス(```json / ```)を剥がして解釈 | ○ | ○ | `parsing.py:33-40`。```json / ``` の両方をテスト。parsing 単体と summarize 経由の双方でカバー |
-| §4.2-2/3 / E-6 / AC-7 | JSON 解釈不能 → `INVALID_MODEL_OUTPUT` | ○ | ○ | `parsing.py:66-69`。code と生出力包含の両方をアサート |
-| §4.2-3 / E-7 / AC-9 | `summary` / `text` / `tags` の欠落 → `INVALID_MODEL_OUTPUT` | ○ | ○ | 3 フィールドをパラメタライズして各個に欠落を検証 |
-| §4.2-3(改訂)| トップレベルが JSON オブジェクトでない場合も欠落と同様に扱う | ○ | ○ | `parsing.py:71-72`。配列・文字列の 2 ケースをテスト(数値もエラーになることをレビュアーが追加検証) |
-| §4.2-4 / AC-7 | message に生出力の先頭 500 文字を含める(握り潰さない) | ○ | ○ | `raw[:500]`。500 文字ちょうど+超過分のケースで「先頭 500 文字を含み、501 文字目以降を含まない」ことをテスト。off-by-one なし(レビュアーも 500/510 文字で検証) |
-| §3.3 / AC-1 | `summary` / `text` / `tags` の揃った結果、`to_dict` が §3.3 と同一構造 | ○ | ○ | `SummaryResult.to_dict()` を spec のペイロードと突き合わせ |
-| S-3 / AC-2 | `text` が `""` でもそのまま通す(null・キー欠落にしない) | ○ | ○ | 空文字を保持し `"text"` キーが存在することをアサート |
-| §4.1 / E-8 / AC-11 | invoke の例外は捕捉せず伝播、再試行・再生成しない | ○ | ○ | `summarize` は try/except なし。テストが `BedrockInvocationError` 伝播と `call_count == 1` を、パース失敗時の再生成なし(`call_count == 1`)も検証 |
-| AC-12 / NFR-5 | AWS 認証情報なしでテスト可能、summarizer は AWS SDK を import しない | ○ | ○ | `ModelInvoker` は `TYPE_CHECKING` 下でのみ参照。レビュアーが単体 import 後の `sys.modules` に boto3/botocore が無いことを確認 |
-| design §3.1 | `SummaryResult` は frozen dataclass + `to_dict` | ○ | ○ | シグネチャ・フィールド名とも design と一致 |
-| design §3.3 | `parse_model_output(raw: str) -> SummaryResult` / `summarize(image, invoke) -> SummaryResult` | ○ | ○ | 一致 |
+| §3.1 | 引数は画像ファイルパス 1 つ(argparse) | ○ | ○ | `cli.py:30-41`。positional 1 個のみ定義 |
+| §3.1 | 引数の過不足は argparse 既定(usage を stderr、終了コード 2、エラー JSON の対象外) | ○ | ○ | 0 個・2 個の双方で `SystemExit(2)` と usage を検証。stderr が JSON でないことも別テストで確認 |
+| §3.3 / S-1 / AC-1 | 成功時: `summary` / `text` / `tags` の JSON を stdout、終了コード 0 | ○ | ○ | `cli.py:63-64`。キー集合・型・stderr 空をテスト。レビュアーもリダイレクトで stdout/stderr の分離を確認 |
+| §3.3 | 非 ASCII をエスケープしない(`ensure_ascii=False`) | ○ | ○ | 日本語がそのまま出力され `\u` を含まないことをアサート |
+| §3.4 | エラー JSON `{"error": {"code", "message"}}` を stderr、終了コード 1 | ○ | ○ | `cli.py:57-62`。成功時と同形式(`ensure_ascii=False, indent=2`)。`_read_error` が構造を毎回検証 |
+| E-1 / AC-5 | 存在しないパス → `IMAGE_NOT_FOUND`、終了コード 1 | ○ | ○ | stdout が空であることも検証。レビュアーの手動実行でも exit=1 を確認 |
+| E-1b | `.png` 名のディレクトリ → `IMAGE_NOT_FOUND`(OS 例外を漏らさない) | ○ | ○ | 手動実行でも確認 |
+| E-2 / AC-4 | `.gif` → `UNSUPPORTED_FORMAT` | ○ | ○ | 手動実行でも exit=1 を確認 |
+| E-4 | 5,242,881 bytes → `IMAGE_TOO_LARGE`(CLI 経路) | ○ | ○ | 境界値そのもの(5,242,880 許可)は T-2 の validation テストでカバー済み |
+| E-6 / AC-7(CLI 側) | 非 JSON のモデル出力 → `INVALID_MODEL_OUTPUT`、終了コード 1 | ○ | ○ | スタブ invoker で「これは JSON ではない」を返して検証 |
+| AC-12 / NFR-5 | AWS 認証情報なしで実行可能 | ○ | ○ | autouse フィクスチャで `cli.make_bedrock_invoker` を差し替え。`env -i` での全件通過をレビュアーが確認 |
+| design §3.3 | `main(argv: list[str] \| None = None) -> int` | ○ | ○ | シグネチャ一致。テストは戻り値で終了コードを検証 |
+| design §3.4 | 処理手順 `load_image_from_path` → `summarize(make_bedrock_invoker(Config.from_env()))` | ○ | — | `cli.py:55-56`。設計どおり |
+| design §3.4 / §6 | `sys.exit` 非使用・終了コードは戻り値・`__main__` ガードで `sys.exit(main())` | ○ | ○ | `cli.py:67-68`。argparse 内部の `SystemExit(2)` は spec §3.1 が明示的に許容 |
+| design §6 | argparse 採用(標準ライブラリのみ) | ○ | — | 追加依存なし |
+
+(AC-10 / S-6 の CLI–HTTP 一致は app.py と対で検証するものであり T-6 スコープ)
 
 ## 自分で実行した検証
 
-1. `.venv/bin/python -m pytest tests/ -v` — **57 passed**(test_parsing 13 件、test_summarizer 6 件、既存 38 件)
-2. `env -i HOME=/nonexistent AWS_SHARED_CREDENTIALS_FILE=... AWS_CONFIG_FILE=...` で再実行 — **57 passed**。AWS 認証情報・設定ファイルなしで通過(AC-12)
-3. AWS SDK 非依存の検査 — 新規プロセスで `image_summary_agent.summarizer` を import し、`sys.modules` に boto3 / botocore / `image_summary_agent.bedrock` が一切ロードされないこと、その状態で `summarize` がフェイク invoker で動作することを確認(design §3.4)
-4. 境界・端ケースのワンライナー検証 — フェンスなし素の JSON / ```json フェンス / ``` フェンス / フェンス前後の空白 / json タグ直後に改行なし: いずれも正常解釈。フェンス内非 JSON / 閉じフェンスなし / 空文字列 / ``` のみ / `````` のみ: いずれも `INVALID_MODEL_OUTPUT`(未捕捉例外の漏れなし)。トップレベル配列・文字列・数値: いずれも `INVALID_MODEL_OUTPUT`。500 文字境界: 先頭 500 文字を含み 501 文字目以降を含まない、500 文字ちょうどの生出力は全文含まれる
-5. `git status` / `git log` — errors / validation / config / bedrock と既存テスト 38 件は HEAD から無変更。スコープ外(cli / app)の先行実装なし。docs の未コミット差分は spec §4.2-3 への「トップレベル非オブジェクトはフィールド欠落として扱う」の追記のみで、design.md は無変更
-6. 認証情報ハードコードの目視検査 — parsing.py / summarizer.py にネットワーク・認証・環境変数への依存は一切なし
+1. `.venv/bin/python -m pytest tests/ -v` — **69 passed**(test_cli 12 件、既存 57 件)
+2. `env -i HOME=... PATH=/usr/bin:/bin .venv/bin/python -m pytest tests/ -q` — **69 passed**。AWS 認証情報・AWS 系環境変数なしで全通過(AC-12)
+3. CLI 手動実行(実 Bedrock は不使用):
+   - 存在しないパス → `IMAGE_NOT_FOUND` の JSON、exit=1
+   - `.gif` → `UNSUPPORTED_FORMAT` の JSON、exit=1
+   - `.png` 名のディレクトリ → `IMAGE_NOT_FOUND` の JSON、exit=1
+   - 引数 0 個 / 2 個 → usage を stderr、exit=2(エラー JSON なし)
+   - リダイレクト分離により、エラー JSON が stderr に出て stdout が 0 バイトであることを確認(混線なし)
 
 ## 指摘事項
 
-1. **[should]** `docs/spec.md` §4.2-3 の改訂(トップレベル非オブジェクトをフィールド欠落として扱う)が未コミットの working tree 変更のまま残っている。`parsing.py:71-72` の実装と `test_parsing.py` の配列・文字列ケースはこの改訂を根拠としているため、T-4 の PR に必ず同梱してコミットすること(漏れるとリポジトリ上の spec とテストが乖離する)。
+なし(must 0 件、should 0 件)。
 
-## 備考(指摘ではない)
+## 備考(指摘外)
 
-- `parse_model_output` はフィールドの**存在**のみを検証するため、`{"text": null}` のように null 値で存在する場合は通過し、`SummaryResult.text` が `None` になり得る(レビュアー検証済み)。spec §4.2 の規定(欠落チェックのみ)には適合しており差し戻し対象ではないが、§3.3 の「`text` は null にしない」との間隙がある。型・null 検証を要求するなら、まず spec §4.2 を改訂してから対応するのが原則に沿う(現状は許容と判断)。
-- 大文字タグ(` ```JSON `)のフェンスは剥がされず `INVALID_MODEL_OUTPUT` になる(レビュアー検証済み)。spec §4.2-1 は小文字 ` ```json ` のみを規定しているため仕様適合。実運用でモデルが大文字タグを返す場合は spec 側の改訂で対応すること。
-- `SummaryResult` の配置は parsing.py。design §3.1 はデータモデルの配置モジュールを規定しておらず、生成責務(§2: parsing が 3 フィールド検証まで担う)とも整合し、循環 import も避けられているため妥当。T-3 レビュー備考の「summarizer が `from .bedrock import ModelInvoker` すると boto3 を推移的に import する」懸念は、`TYPE_CHECKING` 下の参照 + `from __future__ import annotations` で解消されている(実行時非依存を上記 3 で実証)。
+1. **未捕捉例外の扱い**: `main` は `ImageSummaryError` のみ捕捉する(design §3.4 どおり)。存在するが読み取り権限のない `.png` 等では `read_bytes()` の `PermissionError` がトレースバックのまま漏れる。spec §4 はこのケースを規定しておらず設計にも準拠しているため指摘としないが、扱いを定めるなら先に spec への追記が必要(CLAUDE.md「仕様に不足があればまず仕様を更新する」)。
+2. **spec §3.1 の追記が未コミット**: 「引数の過不足は argparse 既定に委ねる」の 1 行が作業ツリー上の未コミット変更として存在する(`git diff docs/spec.md`)。本レビューは作業ツリー版 spec を基準とした。T-5 の PR に含めてコミットすること。
+3. **monkeypatch の差し替え箇所**: テストは `image_summary_agent.cli.make_bedrock_invoker` を差し替えており、cli.py の `from .bedrock import make_bedrock_invoker` という import 形式に依存する。autouse フィクスチャで全テストに適用され、現状の実装では boto3 クライアント生成にも到達しないことを確認済み。将来 cli.py の import 形式を変える場合はテストの差し替え先も追従が必要。
 
 ## 良かった点
 
-- テストの期待値はすべて spec のペイロード・エラーコード・AC から導出されており、実装の出力を丸写しした形跡がない。エラー message への依存も spec §4 補足が必須とする「生出力の包含」のみに限定されている。
-- §4.1「再試行しない」を `call_count == 1` という観測可能な振る舞いとして、Bedrock 例外時とパース失敗時の両方で検証している(AC-11 のテストとして適切)。
-- 500 文字境界のテストが「含む」「含まない」の両側をアサートしており、切り詰めの振る舞いを一意に固定している。
-- `_invalid` ヘルパーで生出力包含を一元化し、JSON 解釈不能・非オブジェクト・欠落の全経路で spec §4.2-4 が漏れなく守られている。`from exc` による原因例外の保持もあり、握り潰しがない。
+- 境界層の責務(入力受け取りと例外→JSON/終了コード変換のみ)が design §1 どおりに保たれており、cli.py に検証・要約ロジックの重複がない。
+- エラー JSON の出力が成功時と同一の `json.dumps(..., ensure_ascii=False, indent=2)` 形式で統一されている。
+- テストが `code` フィールドのみで判別し `message` 文言に依存しない(spec §4 補足の遵守)。期待値はすべて spec の規定(キー集合・終了コード・出力先)から導出されており、実装出力の写しになっていない。
+- 引数過不足(exit 2)がエラー JSON 経路(exit 1)と混ざらないことを負のテスト(stderr が JSON でない)まで含めて検証している。
+- 全テストが autouse フィクスチャで実 AWS 呼び出しを遮断しており、個別テストの書き漏らしで実 Bedrock に到達する余地がない。
