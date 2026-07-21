@@ -209,12 +209,22 @@ if __name__ == "__main__":
 | リージョン | `ap-northeast-1`(環境変数 `AGENT_REGION` で上書き可) |
 | モデル | Amazon Nova 2 Lite の国内クロスリージョン推論プロファイル `jp.amazon.nova-2-lite-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
 | API | Bedrock Runtime `converse` |
-| デプロイ | `agentcore` CLI(`agentcore configure` → `agentcore launch`) |
+| デプロイ | `agentcore` CLI(`@aws/agentcore`、npm)。`agentcore.json` に既存 `app.py` を BYO ランタイムとして登録 → `agentcore deploy`(`agentcore dev` でローカル実行、`agentcore invoke` で確認) |
+
+### デプロイ CLI
+
+デプロイには AWS 公式の **`@aws/agentcore` CLI**(`npm install -g @aws/agentcore`)を用いる。旧 `bedrock-agentcore-starter-toolkit`(pip、`agentcore configure` / `agentcore launch`)は上流で非推奨化されたため後継の本 CLI を採用する。ランタイム SDK(`bedrock-agentcore` の `BedrockAgentCoreApp`)と `app.py` は変更しない。
+
+- **設定ファイル**(リポジトリにコミットする成果物):
+  - `agentcore.json` — `runtimes` に本エージェントを BYO 登録(`build: "CodeZip"`, `entrypoint`, `codeLocation`, `runtimeVersion: "PYTHON_3_12"`, `protocol: "HTTP"`)
+  - `aws-targets.json` — デプロイ先。`region` に `ap-northeast-1` を設定(NFR-1)
+- **パッケージング**: `codeLocation` はリポジトリルート(`pyproject.toml` を含む)。CLI は `uv sync` で依存(`bedrock-agentcore` / `boto3`)を解決し、`app.py` の `app`(ASGI)を module として import する。`app.py` は module import されるため相対 import のまま動作する(スクリプト実行しない)
+- **HTTP ペイロード**: 本エージェントの入力は `{"image_base64", "media_type"}`(spec §3.2)。`agentcore invoke` の text prompt 形式ではなく、この生 JSON をランタイムに渡す経路(ローカルは `agentcore dev` の HTTP エンドポイントへ POST、デプロイ後は `bedrock-agentcore` の `invoke_agent_runtime` に JSON body を渡す)で疎通確認する
 
 ### IAM
 
 - 呼び出し用ロール: `bedrock:InvokeModel` を推論プロファイル ARN と、`jp.*` プロファイルの推論先リージョン(ap-northeast-1 / ap-northeast-3)の基盤モデル ARN の双方に付与する(クロスリージョン推論では両方が必要)
-- AgentCore 実行ロール: ECR イメージ pull、CloudWatch Logs への書き込み
+- AgentCore 実行ロール: `@aws/agentcore` が作成する実行ロールに、上記 Bedrock 呼び出し権限を付与する(既定で CloudWatch Logs 書き込み等は付与される)
 
 ## 5. 依存ライブラリとバージョン方針
 
@@ -238,3 +248,4 @@ if __name__ == "__main__":
 | CLI | `argparse` | 引数が 1 つだけで、標準ライブラリで十分 | click / typer — 追加依存が過剰 |
 | 依存注入の形 | 関数注入(`ModelInvoker`) | spec がシグネチャを `(bytes, str) -> str` の関数として規定済み | Protocol クラス — spec の規定と形が合わない |
 | `main` の戻り値 | 終了コードを return | テストから `sys.exit` を捕捉せず直接検証できる | `main` 内で `sys.exit` — テストが書きにくい |
+| デプロイ CLI | `@aws/agentcore`(npm) | 上流公式の現行ツール。旧 starter toolkit は非推奨化された。`app.py` を BYO 登録でき、ランタイム SDK・アプリコードを変更せずデプロイできる | `bedrock-agentcore-starter-toolkit`(pip、`configure`/`launch`) — 上流で非推奨。移行するなら本 CLI の `agentcore import` で `.bedrock_agentcore.yaml` を取り込める |
