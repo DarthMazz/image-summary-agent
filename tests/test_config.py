@@ -1,16 +1,28 @@
 """設定値のテスト。
 
-根拠: docs/spec.md §6 のみ。
+根拠: docs/spec.md §6 / §6.1 のみ。
 
 - 既定値: リージョン ``ap-northeast-1``、モデル ID ``jp.amazon.nova-2-lite-v1:0``
 - 上書き用環境変数: ``AGENT_REGION`` / ``AGENT_MODEL_ID``
 - 環境変数が未設定または空文字の場合は既定値を用いる
+- §6.1 / AC-15: 必須依存だけで ``awscrt`` が導入され、``aws login`` の認証情報を読み込める
 - AC-12: すべてのテストが AWS 認証情報なしで実行できる(autouse フィクスチャ)
 """
 
 from __future__ import annotations
 
+import hashlib
+import importlib
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from importlib.metadata import PackageNotFoundError, requires
+from pathlib import Path
+
+import boto3
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from image_summary_agent.config import Config
 
@@ -91,3 +103,91 @@ class TestConfigFromEnv:
         config = Config.from_env()
         assert config.region == DEFAULT_REGION
         assert config.model_id == "custom.model-v1:0"
+
+
+# ---------------------------------------------------------------------------
+# §6.1 / AC-15: aws login の認証情報に必要な依存
+# ---------------------------------------------------------------------------
+
+
+def _required_distributions(name: str) -> set[str]:
+    """extras を指定せずに導入したとき、推移的に必須となる配布物名を返す。"""
+    found: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    pending = [(canonicalize_name(name), "")]
+    while pending:
+        dist, extra = pending.pop()
+        if (dist, extra) in seen:
+            continue
+        seen.add((dist, extra))
+        try:
+            requirements = [Requirement(line) for line in requires(dist) or []]
+        except PackageNotFoundError:
+            continue
+        for req in requirements:
+            if req.marker and not req.marker.evaluate({"extra": extra}):
+                continue
+            child = canonicalize_name(req.name)
+            found.add(child)
+            pending.extend((child, e) for e in ("", *req.extras))
+    return found
+
+
+class TestAwsLoginDependency:
+    def test_ac15_awscrt_is_a_mandatory_dependency(self) -> None:
+        """AC-15: awscrt が extras なしの必須依存に含まれ、import できる。
+
+        テスト環境には dev extra も入るため、import の成否だけでなく
+        必須依存の宣言をたどって確認する。
+        """
+        assert "awscrt" in _required_distributions("image-summary-agent")
+        importlib.import_module("awscrt")
+
+    def test_6_1_aws_login_credentials_are_loadable(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """§6.1 / AC-15: aws login のキャッシュを標準チェーンで読み込める。
+
+        一時ディレクトリに有効期限内のダミーのキャッシュを置く(通信は発生しない)。
+        """
+        for name in list(os.environ):
+            if name.startswith("AWS_"):
+                monkeypatch.delenv(name)
+        login_session = "arn:aws:iam::123456789012:user/test"
+        config_file = tmp_path / "config"
+        config_file.write_text(
+            f"[default]\nlogin_session = {login_session}\n", encoding="utf-8"
+        )
+        cache_dir = tmp_path / "login-cache"
+        cache_dir.mkdir()
+        cache_key = hashlib.sha256(login_session.encode("utf-8")).hexdigest()
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=12)
+        (cache_dir / f"{cache_key}.json").write_text(
+            json.dumps(
+                {
+                    "accessToken": {
+                        "accessKeyId": "dummy-access-key",
+                        "secretAccessKey": "dummy-secret-key",
+                        "sessionToken": "dummy-session-token",
+                        "accountId": "123456789012",
+                        "expiresAt": expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    },
+                    "tokenType": "urn:aws:params:oauth:token-type:access_token_sigv4",
+                    "refreshToken": "dummy-refresh-token",
+                    "idToken": "dummy-id-token",
+                    "clientId": "arn:aws:signin:::devtools/same-device",
+                    "dpopKey": "dummy-dpop-key",
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("AWS_CONFIG_FILE", str(config_file))
+        monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "credentials"))
+        monkeypatch.setenv("AWS_LOGIN_CACHE_DIRECTORY", str(cache_dir))
+        monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+        credentials = boto3.Session().get_credentials()
+
+        assert credentials is not None
+        assert credentials.method == "login"
+        assert credentials.get_frozen_credentials().access_key == "dummy-access-key"

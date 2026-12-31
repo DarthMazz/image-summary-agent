@@ -12,7 +12,6 @@ from __future__ import annotations
 from typing import Callable
 
 import boto3
-from botocore.exceptions import BotoCoreError, ClientError
 
 from .config import Config
 from .errors import BedrockInvocationError
@@ -41,12 +40,18 @@ def make_bedrock_invoker(config: Config) -> ModelInvoker:
 
     返されるクロージャは Converse API を呼び、レスポンスの
     ``output.message.content[0].text``(モデルの生テキスト)を返す。
-    ``botocore`` の例外は ``BedrockInvocationError`` に変換する(E-8)。
+    クライアント生成時(E-9)・呼び出し時(E-8)の例外は、型を問わずすべて
+    ``BedrockInvocationError`` に変換する。
     レスポンスが構造不一致(キー欠落・空リスト・テキストブロック非先頭)で
     先頭のテキストブロックを取り出せない場合も ``BedrockInvocationError``
     とする(spec §4)。
     """
-    client = boto3.client("bedrock-runtime", region_name=config.region)
+    try:
+        client = boto3.client("bedrock-runtime", region_name=config.region)
+    except Exception as exc:
+        raise BedrockInvocationError(
+            f"Bedrock クライアントの生成に失敗しました: {exc}"
+        ) from exc
 
     def invoke(data: bytes, media_type: str) -> str:
         fmt = MEDIA_TYPE_TO_FORMAT[media_type]
@@ -63,7 +68,7 @@ def make_bedrock_invoker(config: Config) -> ModelInvoker:
                     }
                 ],
             )
-        except (ClientError, BotoCoreError) as exc:
+        except Exception as exc:
             raise BedrockInvocationError(
                 f"Bedrock の呼び出しに失敗しました: {exc}"
             ) from exc
