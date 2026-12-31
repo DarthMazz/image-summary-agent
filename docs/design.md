@@ -209,22 +209,50 @@ if __name__ == "__main__":
 | リージョン | `ap-northeast-1`(環境変数 `AGENT_REGION` で上書き可) |
 | モデル | Amazon Nova 2 Lite の国内クロスリージョン推論プロファイル `jp.amazon.nova-2-lite-v1:0`(環境変数 `AGENT_MODEL_ID` で上書き可) |
 | API | Bedrock Runtime `converse` |
-| デプロイ | `agentcore` CLI(`@aws/agentcore`、npm)。`agentcore.json` に既存 `app.py` を BYO ランタイムとして登録 → `agentcore deploy`(`agentcore dev` でローカル実行、`agentcore invoke` で確認) |
+| デプロイ | `agentcore` CLI(`@aws/agentcore`、npm)。`app/summarizer/` を CodeZip でデプロイする(下記) |
 
 ### デプロイ CLI
 
-デプロイには AWS 公式の **`@aws/agentcore` CLI**(`npm install -g @aws/agentcore`)を用いる。旧 `bedrock-agentcore-starter-toolkit`(pip、`agentcore configure` / `agentcore launch`)は上流で非推奨化されたため後継の本 CLI を採用する。ランタイム SDK(`bedrock-agentcore` の `BedrockAgentCoreApp`)と `app.py` は変更しない。
+デプロイには AWS 公式の **`@aws/agentcore` CLI**(`npm install -g @aws/agentcore`、1.8.1 で確認)を用いる。CLI は AWS CDK で CloudFormation スタックを作成する。旧 `bedrock-agentcore-starter-toolkit`(pip)は上流で非推奨のため使わない。
 
-- **設定ファイル**(リポジトリにコミットする成果物):
-  - `agentcore.json` — `runtimes` に本エージェントを BYO 登録(`build: "CodeZip"`, `entrypoint`, `codeLocation`, `runtimeVersion: "PYTHON_3_12"`, `protocol: "HTTP"`)
-  - `aws-targets.json` — デプロイ先。`region` に `ap-northeast-1` を設定(NFR-1)
-- **パッケージング**: `codeLocation` はリポジトリルート(`pyproject.toml` を含む)。CLI は `uv sync` で依存(`bedrock-agentcore` / `boto3`)を解決し、`app.py` の `app`(ASGI)を module として import する。`app.py` は module import されるため相対 import のまま動作する(スクリプト実行しない)
-- **HTTP ペイロード**: 本エージェントの入力は `{"image_base64", "media_type"}`(spec §3.2)。`agentcore invoke` の text prompt 形式ではなく、この生 JSON をランタイムに渡す経路(ローカルは `agentcore dev` の HTTP エンドポイントへ POST、デプロイ後は `bedrock-agentcore` の `invoke_agent_runtime` に JSON body を渡す)で疎通確認する
+```
+agentcore/
+  agentcore.json      ランタイム定義(コミットする)
+  cdk/                CLI が生成した CDK アプリ(コミットする)
+  aws-targets.json    デプロイ先のアカウントとリージョン(コミットしない)
+  .cli/ .env.local    CLI のローカル状態(コミットしない)
+app/summarizer/       デプロイ対象のフォルダ(codeLocation)
+  main.py             起動用。image_summary_agent.app の app を起動するだけ
+  pyproject.toml      image-summary-agent をローカルパス依存として参照
+  uv.lock
+```
+
+- **起動方法**: CodeZip では AgentCore がエントリポイントのファイルを直接実行する。`src/image_summary_agent/app.py` は相対 import を使うため直接実行できない。そこで `app/summarizer/main.py` が、インストール済みパッケージの `image_summary_agent.app` から `app` を import して `app.run()` を呼ぶ。検証・要約のロジックは置かず、ローカルと同一のコードを動かす
+- **`codeLocation`**: フォルダ全体がアップロードされるため、リポジトリルートは指定しない(ドキュメントやローカル設定が含まれるのを防ぐ)
+- **ランタイム設定**: `build: "CodeZip"`、`runtimeVersion: "PYTHON_3_12"`、`protocol: "HTTP"`。無操作時の課金を抑えるため `idleRuntimeSessionTimeout: 60`、`maxLifetime: 900`(秒)とする
+- **依存の更新**: デプロイ時は `app/summarizer/uv.lock` の版が使われる。ルートの `pyproject.toml` の依存を変えたら、`app/summarizer/` でも `uv lock` を実行する
+- **コード変更の反映**: uv はローカルパス依存の再ビルド要否を、既定では `src/` の `.py` の変更で判断しない。そのままでは編集後も古いコードがデプロイ物に入るため、ルートの `pyproject.toml` の `[tool.uv] cache-keys` に `src/**/*.py` を含める。`src/` からモジュールを削除した場合は、`build/` に残った古いファイルが入らないよう、デプロイ前に `build/` も削除する
+- **計装**: 監視基盤は要件のスコープ外のため `instrumentation.enableOtel: false` とし、OpenTelemetry の依存を追加しない
+- **アカウント全体の設定**: CLI は既定で CloudWatch Transaction Search を有効化する。スタックの外の変更でありスタックを削除しても戻らないため、`agentcore config transactionSearch false` で無効にする
+- **アカウント ID**: リポジトリは公開のため、`aws-targets.json` をコミットしない。`region` には `ap-northeast-1` を設定する(NFR-1)
+- **HTTP ペイロード**: `{"image_base64", "media_type"}`(spec §3.2)の生 JSON を渡す。ローカルは `POST /invocations`、デプロイ後は `bedrock-agentcore` の `invoke_agent_runtime` を使う
+
+### 削除
+
+検証後にすべて削除する。スタックの削除だけでは残るものがあるため、次の順に行い、デプロイ前後のリソース一覧を比較して漏れを確認する。
+
+1. アプリのスタック: `agentcore remove all` の後に `agentcore deploy --yes`
+2. Runtime のロググループ(`/aws/bedrock-agentcore/runtimes/` 以下)
+3. サービスにリンクされたロール `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity`(初回デプロイ時に AgentCore が自動作成し、スタックに含まれない)。他の Runtime が使っていない場合に限る
+4. `CDKToolkit` スタックと、削除後も残る S3 バケット(`cdk-hnb659fds-assets-*`)。バージョニングが有効なため、全バージョンを消してからバケットを削除する。他の CDK アプリが使っていない場合に限る
+
+2026-12-31 にこの手順で削除し、デプロイ前の一覧と一致することを確認した。Runtime に付く workload identity はスタックと一緒に消えた。`CDKToolkit` の KMS キーは、削除後 30 日間「削除待ち」の状態になる。
 
 ### IAM
 
 - 呼び出し用ロール: `bedrock:InvokeModel` を推論プロファイル ARN と、`jp.*` プロファイルの推論先リージョン(ap-northeast-1 / ap-northeast-3)の基盤モデル ARN の双方に付与する(クロスリージョン推論では両方が必要)
-- AgentCore 実行ロール: `@aws/agentcore` が作成する実行ロールに、上記 Bedrock 呼び出し権限を付与する(既定で CloudWatch Logs 書き込み等は付与される)
+- AgentCore 実行ロール: CLI がスタック内に作成する。Bedrock の基盤モデルと推論プロファイルの呼び出し権限、ログの書き込み権限は CLI が付与するため、手動での追加は不要
+- 各ロールの権限、CDK の土台のロール、利用者に必要な権限の詳細は [`docs/iam.md`](iam.md) にまとめる
 
 ## 5. 依存ライブラリとバージョン方針
 
@@ -250,4 +278,5 @@ if __name__ == "__main__":
 | 依存注入の形 | 関数注入(`ModelInvoker`) | spec がシグネチャを `(bytes, str) -> str` の関数として規定済み | Protocol クラス — spec の規定と形が合わない |
 | `crt` extra の置き場所 | 必須依存 | ローカルとデプロイ後で同一の依存・コードを使う。README の手順だけで `aws login` の認証情報が使える | optional extra — 入れ忘れるとクライアント生成に失敗する。デプロイ物は数 MB 小さくなるが、検証用途では利点が薄い |
 | `main` の戻り値 | 終了コードを return | テストから `sys.exit` を捕捉せず直接検証できる | `main` 内で `sys.exit` — テストが書きにくい |
-| デプロイ CLI | `@aws/agentcore`(npm) | 上流公式の現行ツール。旧 starter toolkit は非推奨化された。`app.py` を BYO 登録でき、ランタイム SDK・アプリコードを変更せずデプロイできる | `bedrock-agentcore-starter-toolkit`(pip、`configure`/`launch`) — 上流で非推奨。移行するなら本 CLI の `agentcore import` で `.bedrock_agentcore.yaml` を取り込める |
+| デプロイ CLI | `@aws/agentcore`(npm) | 上流公式の現行ツール。CloudFormation スタックとして作成・削除できる | `bedrock-agentcore-starter-toolkit`(pip) — 上流で非推奨 |
+| デプロイの起動ファイル | `app/summarizer/main.py` を分離 | `app.py` の相対 import を保ったまま直接実行に対応でき、アップロード範囲も限定できる | `app.py` を絶対 import に変更 — 直接実行はできるが、リポジトリ全体がアップロード対象になる |

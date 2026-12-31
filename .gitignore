@@ -15,3 +15,11 @@ build/
 
 # OS
 .DS_Store
+
+# AgentCore CLI(アカウント ID・ローカル状態・ビルド生成物)
+agentcore/aws-targets.json
+agentcore/.env.local
+agentcore/.cli/
+agentcore/.cache/
+node_modules/
+cdk.out/

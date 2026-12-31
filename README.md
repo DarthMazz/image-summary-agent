@@ -41,7 +41,7 @@ app.py ─┘  (BedrockAgentCoreApp)  ├─ summarizer.py(要約コア, ModelIn
 |---|---|
 | Python | 3.12+ |
 | パッケージ管理 | [uv](https://docs.astral.sh/uv/) |
-| デプロイ CLI | [`@aws/agentcore`](https://github.com/aws/agentcore-cli)(Node.js 20+ が必要) |
+| デプロイ CLI | [`@aws/agentcore`](https://github.com/aws/agentcore-cli)(Node.js 20.12 以上が必要) |
 | AWS | 認証情報(標準クレデンシャルチェーン)、`ap-northeast-1` の利用権限 |
 | モデル | `jp.amazon.nova-2-lite-v1:0`(Amazon Nova 2 Lite 国内クロスリージョン推論プロファイル) |
 
@@ -75,113 +75,128 @@ uv run pytest -q
 
 ## AgentCore Runtime へのデプロイ
 
-`app.py` の `BedrockAgentCoreApp` エントリポイント(FR-2)を、AWS 公式の `@aws/agentcore` CLI で `ap-northeast-1` にデプロイする。ランタイム SDK もアプリコードも変更しない(ローカルと同一コードが動く)。
+AWS 公式の `@aws/agentcore` CLI(1.8.1 で確認)で `ap-northeast-1` にデプロイする。CLI は AWS CDK を使い、CloudFormation スタックとして作成する。以下のコマンドは、すべてリポジトリのルートで実行する。
 
-### 1. CLI をインストール
+- デプロイ対象は `app/summarizer/`。`main.py` は `image_summary_agent.app` を起動するだけで、ローカルと同じコードが動く
+- 必要な IAM ロールと権限は [`docs/iam.md`](docs/iam.md) を参照
+- 初回は CDK の土台(`CDKToolkit` スタック)も作られる。既定で管理者権限のロールを含むため、検証後は削除する
+
+### 1. CLI をインストールして設定する
 
 ```bash
-npm install -g @aws/agentcore
-agentcore --version
+npm install -g @aws/agentcore@1.8.1
 ```
 
-> 旧 `bedrock-agentcore-starter-toolkit`(pip、`agentcore configure` / `agentcore launch`)は上流で非推奨化された。既存の `.bedrock_agentcore.yaml` プロジェクトは `agentcore import` で移行できる。
+CLI は既定で、アカウント全体の設定である CloudWatch Transaction Search を有効にする。スタックを削除しても戻らないため、デプロイ前に無効にする。
 
-### 2. 既存 `app.py` を BYO ランタイムとして登録
-
-対話ウィザードを使わず、以下の設定ファイルを用意する(BYO = Bring Your Own code)。
-
-`agentcore.json`(ランタイム定義):
-
-```json
-{
-  "runtimes": [
-    {
-      "name": "ImageSummaryAgent",
-      "build": "CodeZip",
-      "codeLocation": ".",
-      "entrypoint": "src/image_summary_agent/app.py",
-      "runtimeVersion": "PYTHON_3_12",
-      "protocol": "HTTP"
-    }
-  ]
-}
+```bash
+agentcore config transactionSearch false
 ```
 
-`aws-targets.json`(デプロイ先リージョン、NFR-1):
+### 2. デプロイ先を設定する
+
+`agentcore/aws-targets.json` を作る。アカウント ID を含むため、コミットしない(`.gitignore` 済み)。
 
 ```json
 [
   {
     "name": "default",
-    "description": "Tokyo (ap-northeast-1)",
     "account": "<AWS_ACCOUNT_ID>",
     "region": "ap-northeast-1"
   }
 ]
 ```
 
-または CLI に生成させる:
+### 3. ローカルでサーバーを起動して確認する
+
+AgentCore と同じく `main.py` を直接実行する。
 
 ```bash
-agentcore add agent --type byo \
-  --name ImageSummaryAgent \
-  --language Python \
-  --code-location . \
-  --entrypoint src/image_summary_agent/app.py \
-  --protocol HTTP
+uv run --project app/summarizer python app/summarizer/main.py
 ```
 
-- `codeLocation` はリポジトリルート(`pyproject.toml` を含む)。CLI が `uv sync` で `bedrock-agentcore` / `boto3` を解決する。
-- `app.py` の `app`(ASGI アプリ)は **module として import** される(スクリプト実行しない)ため、相対 import のまま動作する。
-
-### 3. ローカルで動作確認(`agentcore dev`)
-
-`agentcore dev` は `.venv` 作成 → `uv sync` → uvicorn 起動を自動で行う。エージェントの入力は text prompt ではなく `{"image_base64", "media_type"}` の生 JSON(spec §3.2)なので、HTTP エンドポイントへ直接 POST して疎通確認する。
+別のターミナルから、Base64 画像を JSON で送る。
 
 ```bash
-# ターミナル1
-agentcore dev
-
-# ターミナル2(Base64 画像を JSON で POST)
-IMG=$(base64 -i path/to/image.png)
-curl -s -X POST http://localhost:8080/invocations \
-  -H 'Content-Type: application/json' \
-  -d "{\"image_base64\": \"$IMG\", \"media_type\": \"image/png\"}"
+python3 -c 'import base64, json, sys; print(json.dumps({"image_base64": base64.b64encode(open(sys.argv[1], "rb").read()).decode(), "media_type": "image/png"}))' path/to/image.png \
+  | curl -s -X POST http://localhost:8080/invocations -H 'Content-Type: application/json' -d @-
 ```
 
-### 4. デプロイ
+### 4. デプロイする
+
+`src/` からモジュールを削除した場合は、先に `build/` も削除する(古いファイルがデプロイ物に残るため)。
+
+作成されるリソースは、`agentcore build` の後に `agentcore/cdk/cdk.out/` のテンプレートで事前に確認できる。
 
 ```bash
-agentcore deploy            # aws-targets.json の default(ap-northeast-1)へ
-agentcore status            # デプロイ状態の確認
+agentcore build
 ```
 
-### 5. IAM(Bedrock 呼び出し権限)
+```bash
+agentcore deploy --region ap-northeast-1
+```
 
-`@aws/agentcore` が作成する AgentCore 実行ロールに、Bedrock 呼び出し権限を付与する。`jp.*` クロスリージョン推論プロファイルは推論先リージョン双方の基盤モデル ARN が必要(design §4)。
-
-- `bedrock:InvokeModel` を、推論プロファイル `jp.amazon.nova-2-lite-v1:0` の ARN と、推論先リージョン(`ap-northeast-1` / `ap-northeast-3`)の基盤モデル ARN の**双方**に付与
-- CloudWatch Logs 書き込み等の実行ロール既定権限は CLI が付与する
-
-### 6. デプロイ後の疎通・パリティ確認
-
-デプロイ済みランタイムにも、CLI の text prompt 形式ではなく生 JSON ペイロードを渡す。`bedrock-agentcore` の `invoke_agent_runtime` を用いる:
+### 5. デプロイ先を呼び出す
 
 ```bash
-uv run python - <<'PY'
-import base64, json, boto3
-data = base64.b64encode(open("path/to/image.png", "rb").read()).decode()
-payload = {"image_base64": data, "media_type": "image/png"}
-client = boto3.client("bedrock-agentcore", region_name="ap-northeast-1")
-resp = client.invoke_agent_runtime(
-    agentRuntimeArn="<deployed-runtime-arn>",   # agentcore status で確認
-    payload=json.dumps(payload).encode(),
+uv run python - path/to/image.png <<'PY'
+import base64, json, sys, boto3
+region = "ap-northeast-1"
+runtimes = boto3.client("bedrock-agentcore-control", region_name=region).list_agent_runtimes()["agentRuntimes"]
+arn = next(r["agentRuntimeArn"] for r in runtimes if r["agentRuntimeName"] == "ImageSummaryAgent_default_summarizer")
+payload = {"image_base64": base64.b64encode(open(sys.argv[1], "rb").read()).decode(), "media_type": "image/png"}
+resp = boto3.client("bedrock-agentcore", region_name=region).invoke_agent_runtime(
+    agentRuntimeArn=arn, payload=json.dumps(payload).encode(), contentType="application/json"
 )
 print(resp["response"].read().decode())
 PY
 ```
 
-**パリティ確認**: 同一画像に対し、ローカル CLI(`python -m image_summary_agent.cli`)の出力と、デプロイ済みランタイムの出力が同一構造(`summary` / `text` / `tags`)になることを確認する(AC-10)。要約文はモデルの生成なので毎回同一とは限らないが、フィールド構造・エラーコードは一致する。
+同じ画像をローカル CLI でも要約し、同一構造(`summary` / `text` / `tags`)になることを確認する(AC-10)。文面はモデルの生成のため毎回同じにはならない。
+
+### 6. 削除する
+
+スタックを消すだけでは、ログ、S3 バケット、サービスにリンクされたロールが残る。**削除は元に戻せない。** 3 と 4 は、同じアカウントで他の AgentCore Runtime や CDK アプリを使っていない場合にだけ行う。
+
+1. アプリのスタックを削除する。`remove all` は `agentcore/agentcore.json` を空にするため、削除後に `git restore` で戻す(未コミットの編集も消えるので、先にコミットしておく)
+
+   ```bash
+   agentcore remove all --yes
+   ```
+
+   ```bash
+   agentcore deploy --yes --region ap-northeast-1
+   ```
+
+   ```bash
+   git restore agentcore/agentcore.json
+   ```
+
+2. ロググループを削除する。名前は次のコマンドで調べ、`aws logs delete-log-group --log-group-name <名前>` で消す
+
+   ```bash
+   aws logs describe-log-groups --region ap-northeast-1 --log-group-name-prefix /aws/bedrock-agentcore/runtimes/ImageSummaryAgent_ --query 'logGroups[].logGroupName'
+   ```
+
+3. サービスにリンクされたロールを削除する
+
+   ```bash
+   aws iam delete-service-linked-role --role-name AWSServiceRoleForBedrockAgentCoreRuntimeIdentity
+   ```
+
+4. CDK の土台を削除する
+
+   ```bash
+   aws cloudformation delete-stack --region ap-northeast-1 --stack-name CDKToolkit
+   ```
+
+   ```bash
+   aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-name CDKToolkit
+   ```
+
+   削除の完了後、残った S3 バケット `cdk-hnb659fds-assets-<AWS_ACCOUNT_ID>-ap-northeast-1` を空にして削除する。バージョニングが有効なため、すべてのバージョンを消す必要がある(コンソールの「空にする」が確実)
+
+`CDKToolkit` の KMS キーは 30 日間「削除待ち」になった後、自動で消える。
 
 ## リージョン対応状況
 
@@ -205,4 +220,5 @@ PY
 - T-1〜T-6 実装済み(バリデーション / Bedrock 抽象化 / 要約コア / CLI / HTTP エントリポイント)。全テストパス。
 - T-8 実装済み: `aws login` 用の依存を追加し、Bedrock クライアント生成時・モデル呼び出し時の例外を、型を問わず `BEDROCK_ERROR` のエラー JSON で返すようにした。
 - ローカル CLI から実際の Bedrock を呼び出し、PNG 1 枚の要約に成功(2026-12-31)。
-- T-7: 本 README にデプロイ設定・手順を確立。`ap-northeast-1` 対応は確認済み。**`ap-northeast-1` への実デプロイ(`agentcore deploy`)による最終的なローカル↔デプロイのパリティ確認はフォローアップ**として実施する。
+- T-7 完了(2026-12-31): `ap-northeast-1` に実デプロイし、ローカルとデプロイ先で PNG / JPEG の要約とエラー 3 種(非対応形式・不正な Base64・サイズ超過)の構造とエラーコードが一致することを確認した。検証後、作成したリソースはすべて削除した(KMS キーは削除待ち)。
+- 既知の課題: モデルの出力により、`tags` が仕様の 7 個を超えることや、要約に他言語の文字が混ざることがある。
