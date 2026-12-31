@@ -20,5 +20,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# src/ の編集を app/summarizer(ローカルパス依存)のデプロイ物に反映させる(design §4)
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

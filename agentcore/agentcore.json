@@ -1,0 +1,29 @@
+{
+  "name": "ImageSummaryAgent",
+  "version": 2,
+  "managedBy": "CDK",
+  "runtimes": [
+    {
+      "name": "summarizer",
+      "build": "CodeZip",
+      "entrypoint": "main.py",
+      "codeLocation": "app/summarizer",
+      "runtimeVersion": "PYTHON_3_12",
+      "protocol": "HTTP",
+      "instrumentation": { "enableOtel": false },
+      "lifecycleConfiguration": {
+        "idleRuntimeSessionTimeout": 60,
+        "maxLifetime": 900
+      }
+    }
+  ],
+  "memories": [],
+  "knowledgeBases": [],
+  "credentials": [],
+  "evaluators": [],
+  "onlineEvalConfigs": [],
+  "agentCoreGateways": [],
+  "policyEngines": [],
+  "configBundles": [],
+  "harnesses": []
+}
