@@ -147,7 +147,7 @@ AWS SDK を import しない。これにより AC-12(AWS 認証情報なしで�
 
 前提条件: 返されたクロージャに渡す `media_type` は検証済み(`SUPPORTED_MEDIA_TYPES` のいずれか)であること。呼び出し側は必ずバリデーション層を通過した `ImageInput` の値を渡す。
 
-`boto3.client("bedrock-runtime", region_name=config.region)` を生成し、以下を呼ぶクロージャを返す。
+`boto3.client("bedrock-runtime", region_name=config.region)` を生成し、以下を呼ぶクロージャを返す。クライアント生成(`boto3.client(...)` の 1 呼び出しのみを `try` で囲む)で送出された例外は、`Exception` で捕捉してすべて `BedrockInvocationError` に変換する(spec E-9 / AC-14)。botocore は生成時に `BotoCoreError` 系以外(不正なエンドポイント URL での組み込み `ValueError` 等)も送出するため、型を列挙しない。変換は `make_bedrock_invoker` 内で行い、境界層(`cli.py` / `app.py`)は変更しない。
 
 ```python
 client.converse(
@@ -164,7 +164,7 @@ client.converse(
 
 - `fmt` は `media_type` から導出(`image/png` → `"png"`、`image/jpeg` → `"jpeg"`)
 - レスポンスの `output.message.content[0].text` を返す。この経路が構造不一致(キー欠落・空リスト・テキストブロック非先頭)で取り出せない場合も `BedrockInvocationError` とする(spec §4)
-- `botocore.exceptions.ClientError` および `BotoCoreError` を捕捉して `BedrockInvocationError` に変換する。**アプリケーション層では再試行しない**(spec 4.1)
+- `client.converse(...)` の 1 呼び出しのみを `try` で囲み、送出された例外は `Exception` で捕捉してすべて `BedrockInvocationError` に変換する(spec E-8 / AC-11)。認証情報の更新失敗や不正な応答では `ClientError` / `BotoCoreError` 以外(`JSONDecodeError`、`ResponseParserError` 等)も送出されるため、生成時と同じく型を列挙しない。**アプリケーション層では再試行しない**(spec 4.1)
 
 **`SUMMARY_PROMPT`**
 
@@ -231,12 +231,13 @@ if __name__ == "__main__":
 | ライブラリ | バージョン | 用途 |
 |---|---|---|
 | `bedrock-agentcore` | `~=1.18` | AgentCore Runtime のエントリポイント |
-| `boto3` | `~=1.35` | Bedrock Runtime 呼び出し |
+| `boto3[crt]` | `~=1.41` | Bedrock Runtime 呼び出し。`crt` extra は `aws login` の認証情報の読み込みに必要(spec §6.1)。`aws login` に対応したのが 1.41 |
 | `pytest` | `~=8.0`(dev) | テスト |
 
 - Python 3.12+(NFR-3)
 - CLI とデータモデルは標準ライブラリのみで実装する(`argparse` / `dataclasses` / `json` / `base64`)
-- メジャーバージョンを固定する `~=` の2要素指定(例: `~=1.35`)を用い、マイナー・パッチ更新は許容する
+- メジャーバージョンを固定する `~=` の2要素指定(例: `~=1.41`)を用い、マイナー・パッチ更新は許容する
+- 依存は `pyproject.toml` の `dependencies` に定義し、解決結果の `uv.lock` をコミットする。`pyproject.toml` を変更したら `uv lock` で更新する
 
 ## 6. 設計判断の記録
 
@@ -247,5 +248,6 @@ if __name__ == "__main__":
 | データモデル | `dataclass` | 検証は `parsing.py` で自前に行うため、pydantic の検証機能を使う場面がない | pydantic — 依存を増やす価値が薄い |
 | CLI | `argparse` | 引数が 1 つだけで、標準ライブラリで十分 | click / typer — 追加依存が過剰 |
 | 依存注入の形 | 関数注入(`ModelInvoker`) | spec がシグネチャを `(bytes, str) -> str` の関数として規定済み | Protocol クラス — spec の規定と形が合わない |
+| `crt` extra の置き場所 | 必須依存 | ローカルとデプロイ後で同一の依存・コードを使う。README の手順だけで `aws login` の認証情報が使える | optional extra — 入れ忘れるとクライアント生成に失敗する。デプロイ物は数 MB 小さくなるが、検証用途では利点が薄い |
 | `main` の戻り値 | 終了コードを return | テストから `sys.exit` を捕捉せず直接検証できる | `main` 内で `sys.exit` — テストが書きにくい |
 | デプロイ CLI | `@aws/agentcore`(npm) | 上流公式の現行ツール。旧 starter toolkit は非推奨化された。`app.py` を BYO 登録でき、ランタイム SDK・アプリコードを変更せずデプロイできる | `bedrock-agentcore-starter-toolkit`(pip、`configure`/`launch`) — 上流で非推奨。移行するなら本 CLI の `agentcore import` で `.bedrock_agentcore.yaml` を取り込める |

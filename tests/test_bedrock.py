@@ -1,6 +1,6 @@
 """Bedrock クライアント抽象化のテスト。
 
-根拠: docs/spec.md のみ(§2, §4, §4.1, E-8, AC-11, AC-12)。
+根拠: docs/spec.md のみ(§2, §4, §4.1, E-8, E-9, AC-11, AC-12, AC-14)。
 
 - §2: 注入されるモデル呼び出し関数のシグネチャは ``(bytes, str) -> str``。
   第 1 引数は画像バイト列、第 2 引数は media_type、戻り値はモデルの生テキスト。
@@ -13,11 +13,19 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import BotoCoreError, ClientError
+from boto3.exceptions import Boto3Error
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    MissingDependencyException,
+    ProfileNotFound,
+)
+from botocore.parsers import ResponseParserError
 
 from image_summary_agent.bedrock import make_bedrock_invoker
 from image_summary_agent.config import Config
@@ -189,3 +197,60 @@ class TestMalformedResponse:
         with pytest.raises(BedrockInvocationError) as excinfo:
             invoke(b"data", "image/png")
         assert excinfo.value.code == "BEDROCK_ERROR", case
+
+
+# ---------------------------------------------------------------------------
+# §4 / E-9 / AC-14: クライアント生成時の例外 → BEDROCK_ERROR
+# (境界層の出力は test_cli.py / test_app.py で確認する)
+# ---------------------------------------------------------------------------
+
+
+class TestClientCreationFailure:
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            MissingDependencyException(msg="botocore[crt] が必要"),
+            ProfileNotFound(profile="no-such-profile"),
+            Boto3Error("boto3 失敗"),
+            ValueError("Invalid endpoint"),
+            RuntimeError("想定外の失敗"),
+        ],
+        ids=lambda exc: type(exc).__name__,
+    )
+    def test_client_creation_error_raises_bedrock_error(self, exc: Exception) -> None:
+        """§4 / E-9: 生成時の例外は型によらず BedrockInvocationError になる。"""
+        with patch("image_summary_agent.bedrock.boto3.client", side_effect=exc):
+            with pytest.raises(BedrockInvocationError) as excinfo:
+                # 失敗を生成時・呼び出し時のどちらで通知するかは仕様の対象外
+                make_bedrock_invoker(CONFIG)(b"data", "image/png")
+        assert excinfo.value.code == "BEDROCK_ERROR"
+
+
+# ---------------------------------------------------------------------------
+# §4 / E-8 / AC-11: 呼び出し時の例外は型を限定せず BEDROCK_ERROR、再試行なし
+# ---------------------------------------------------------------------------
+
+
+class TestInvocationFailureOfOtherTypes:
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            ResponseParserError("応答を解析できない"),
+            json.JSONDecodeError("Expecting value", "", 0),
+            TypeError("想定外の型"),
+        ],
+        ids=lambda exc: type(exc).__name__,
+    )
+    def test_e8_ac11_other_exception_is_bedrock_error_without_retry(
+        self, exc: Exception
+    ) -> None:
+        """E-8 / AC-11: BotoCoreError / ClientError 以外も BEDROCK_ERROR、呼び出しは 1 回。"""
+        assert not isinstance(exc, (BotoCoreError, ClientError))
+        client = MagicMock()
+        client.converse.side_effect = exc
+        invoke = _make_invoker(client)
+
+        with pytest.raises(BedrockInvocationError) as excinfo:
+            invoke(b"data", "image/png")
+        assert excinfo.value.code == "BEDROCK_ERROR"
+        assert client.converse.call_count == 1

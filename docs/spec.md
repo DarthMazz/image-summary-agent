@@ -6,7 +6,7 @@
 
 ## 1. 対象スコープ
 
-- **対象タスク**: T-1, T-2, T-3, T-4, T-5, T-6
+- **対象タスク**: T-1, T-2, T-3, T-4, T-5, T-6, T-8
 - **対象要件**: FR-1 〜 FR-7, NFR-1, NFR-2, NFR-3, NFR-5
 - **対象外**: T-7(デプロイ手順)、NFR-4(数値目標なし)
 
@@ -87,7 +87,7 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 | `ImageTooLargeError` | `IMAGE_TOO_LARGE` | デコード後のサイズが 5,242,880 bytes を超える |
 | `InvalidBase64Error` | `INVALID_BASE64` | HTTP: `image_base64` が Base64 としてデコードできない |
 | `InvalidModelOutputError` | `INVALID_MODEL_OUTPUT` | モデル出力が JSON として解釈できない、または 3 フィールドのいずれかが欠落 |
-| `BedrockInvocationError` | `BEDROCK_ERROR` | boto3 が例外を送出した(既定の再試行を使い果たした後)、またはレスポンスから先頭のテキストブロックを取り出せない |
+| `BedrockInvocationError` | `BEDROCK_ERROR` | Bedrock クライアントの生成時またはモデル呼び出し時に boto3 / botocore が例外を送出した(呼び出し時は既定の再試行を使い果たした後)、またはレスポンスから先頭のテキストブロックを取り出せない |
 
 補足:
 
@@ -186,6 +186,11 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 - When: 要約する
 - Then: `BEDROCK_ERROR` のエラーになる(アプリケーション層で再試行しない)
 
+**E-9 Bedrock クライアントの生成失敗**
+- Given: 有効な画像があり、Bedrock クライアントの生成時に boto3 / botocore が例外を送出する(例: 認証情報の読み込みに必要な依存の不足、存在しない AWS プロファイルの指定)
+- When: CLI を実行する、または HTTP エントリポイントを呼び出す
+- Then: `BEDROCK_ERROR` のエラー JSON になる(CLI は標準エラー出力に出して終了コード 1、HTTP はレスポンスボディ)。未捕捉の例外を漏らさない
+
 ## 6. 設定値
 
 | 設定 | 既定値 | 上書き用環境変数 | 備考 |
@@ -194,6 +199,10 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 | モデル ID | `jp.amazon.nova-2-lite-v1:0`(Amazon Nova 2 Lite、国内クロスリージョン推論プロファイル) | `AGENT_MODEL_ID` | NFR-2 |
 
 環境変数が未設定または空文字の場合は既定値を用いる。
+
+### 6.1 AWS 認証情報
+
+boto3 の標準クレデンシャルチェーンから取得する。`aws login` で作成した認証情報も対象とし、その読み込みに必要な依存(`awscrt`)は、本パッケージの必須依存として追加の手動インストールなしで導入される。
 
 ## 7. 受け入れ基準
 
@@ -210,3 +219,5 @@ CLI はこの JSON を標準エラー出力に出し、終了コード **1** で
 - **AC-11** モデル呼び出しが例外を送出すると `BEDROCK_ERROR` になり、アプリケーション層で再試行しない
 - **AC-12** すべてのテストが AWS 認証情報なしで実行できる
 - **AC-13** `.PNG` のように大文字の拡張子でも受け付けられる
+- **AC-14** Bedrock クライアントの生成時に boto3 / botocore が例外を送出すると、CLI / HTTP の双方で `BEDROCK_ERROR` のエラー JSON になる(CLI の終了コードは 1)
+- **AC-15** 本パッケージの必須依存だけを導入した環境で `awscrt` が import できる(`aws login` の認証情報を読み込める)

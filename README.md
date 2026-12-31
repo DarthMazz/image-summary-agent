@@ -49,7 +49,7 @@ app.py ─┘  (BedrockAgentCoreApp)  ├─ summarizer.py(要約コア, ModelIn
 
 ```bash
 uv sync                 # bedrock-agentcore / boto3 を含む依存を解決
-uv pip install -e '.[dev]'   # 開発時: pytest を含める
+uv sync --extra dev     # 開発時: pytest を含める
 ```
 
 ## ローカル実行(CLI)
@@ -63,7 +63,7 @@ uv run python -m image_summary_agent.cli path/to/image.png
 - 成功: 結果 JSON を stdout、終了コード 0
 - エラー(非対応形式 / サイズ超過 / ファイル不存在 / モデル出力不正など): エラー JSON を stderr、終了コード 1
 
-> CLI は Bedrock を実呼び出しするため AWS 認証情報が必要。
+> CLI は Bedrock を実呼び出しするため AWS 認証情報が必要。`aws login` で作成した認証情報も使える(必要な依存 `boto3[crt]` は `uv sync` で入る)。
 
 ## テスト
 
@@ -203,4 +203,6 @@ PY
 ## ステータス
 
 - T-1〜T-6 実装済み(バリデーション / Bedrock 抽象化 / 要約コア / CLI / HTTP エントリポイント)。全テストパス。
+- T-8 実装済み: `aws login` 用の依存を追加し、Bedrock クライアント生成時・モデル呼び出し時の例外を、型を問わず `BEDROCK_ERROR` のエラー JSON で返すようにした。
+- ローカル CLI から実際の Bedrock を呼び出し、PNG 1 枚の要約に成功(2026-12-31)。
 - T-7: 本 README にデプロイ設定・手順を確立。`ap-northeast-1` 対応は確認済み。**`ap-northeast-1` への実デプロイ(`agentcore deploy`)による最終的なローカル↔デプロイのパリティ確認はフォローアップ**として実施する。

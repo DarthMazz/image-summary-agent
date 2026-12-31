@@ -51,6 +51,6 @@ class InvalidModelOutputError(ImageSummaryError):
 
 
 class BedrockInvocationError(ImageSummaryError):
-    """boto3 が例外を送出した(既定の再試行を使い果たした後)(spec §4)。"""
+    """クライアント生成時・モデル呼び出し時の boto3 / botocore の例外、またはレスポンスの構造不一致(spec §4, E-8 / E-9)。"""
 
     code = "BEDROCK_ERROR"
